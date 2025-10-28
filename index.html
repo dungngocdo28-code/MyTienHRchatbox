@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<title>💬 Chatbot HR — Mỹ Tiên</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  body {
+    background: #f7f8fa;
+    font-family: "Inter", sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    flex-direction: column;
+    margin: 0;
+  }
+  img.avatar {
+    width: 160px;
+    height: 160px;
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+    margin-bottom: 20px;
+  }
+  h2 {
+    color: #333;
+    margin-bottom: 10px;
+  }
+  button {
+    background: #f28ea4;
+    border: none;
+    color: white;
+    font-size: 1.2rem;
+    padding: 12px 20px;
+    border-radius: 12px;
+    cursor: pointer;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+  }
+  button:hover {
+    background: #e7738b;
+  }
+  .status {
+    font-size: 0.95rem;
+    color: #777;
+    margin-top: 20px;
+  }
+</style>
+</head>
+<body>
+  <img src="/avatar_hr.png" alt="Mỹ Tiên" class="avatar" />
+  <h2>💬 Chatbot HR — Mỹ Tiên</h2>
+  <button id="startBtn">Bắt đầu trò chuyện</button>
+  <div class="status" id="statusText"></div>
+
+<script>
+const GPT_API = "/api/gpt";
+const TTS_API = "/api/tts";
+let recognition;
+let current = 0;
+let running = false;
+let waitingForFarewell = false;
+
+const QUESTIONS = [
+  "Chào bạn, hôm nay bạn thế nào?",
+  "Tôi thấy bạn thường đến họp hơi trễ vài phút, bạn nghĩ sao về điều này?",
+  "Tôi thấy bạn hoàn thành công việc rất tốt, bạn cảm nhận sao?",
+  "Cảm ơn bạn vì cuộc trao đổi hôm nay."
+];
+
+function delay(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+async function speak(text, emotion="binh_thuong"){
+  try{
+    document.getElementById("statusText").innerText = "🎧 Đang nói...";
+    const res = await fetch(TTS_API,{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text,emotion})
+    });
+    const data = await res.json();
+    if(!data.url) return;
+    const audio = new Audio(data.url);
+    await new Promise(r=>{audio.onended=r;audio.play();});
+    document.getElementById("statusText").innerText = "";
+  }catch(e){
+    console.error("speak error", e);
+    document.getElementById("statusText").innerText = "⚠️ Lỗi khi nói";
+  }
+}
+
+async function askNext(){
+  if (current < QUESTIONS.length) {
+    await speak(QUESTIONS[current]);
+    if (QUESTIONS[current].includes("Cảm ơn bạn vì cuộc trao đổi hôm nay")) {
+      waitingForFarewell = true;
+      document.getElementById("statusText").innerText = "👂 Đang chờ bạn phản hồi...";
+      recognition.start();
+    } else {
+      recognition.start();
+    }
+  }
+}
+
+function initSpeech(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const rec = new SR();
+  rec.lang = "vi-VN";
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+
+  rec.onresult = async e => {
+    const userText = e.results[0][0].transcript.trim();
+    console.log("👂 Người dùng:", userText);
+    document.getElementById("statusText").innerText = "🤖 Đang phản hồi...";
+
+    const resp = await fetch(GPT_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: userText })
+    });
+    const data = await resp.json();
+
+    await speak(data.reply, data.emotion);
+    await delay(1000);
+
+    // Nếu đang chờ tạm biệt
+    if (waitingForFarewell) {
+      const farewellWords = ["tạm biệt", "bye", "chào", "cảm ơn"];
+      const lowerText = userText.toLowerCase();
+      if (farewellWords.some(w => lowerText.includes(w))) {
+        waitingForFarewell = false;
+        await speak("Tạm biệt nhé! Rất vui được trò chuyện cùng bạn hôm nay 💖", "tam_biet");
+        document.getElementById("statusText").innerText = "💬 Cuộc trò chuyện kết thúc.";
+        running = false;
+      } else {
+        document.getElementById("statusText").innerText = "👂 Đang chờ bạn nói lời tạm biệt...";
+        recognition.start(); // nghe lại cho đến khi người dùng chào
+      }
+      return;
+    }
+
+    current++;
+    if (current < QUESTIONS.length) {
+      askNext();
+    } else {
+      running = false;
+      document.getElementById("statusText").innerText = "✅ Hoàn thành cuộc trò chuyện.";
+    }
+  };
+
+  rec.onerror = err => {
+    console.error("Speech error:", err);
+    document.getElementById("statusText").innerText = "⚠️ Lỗi nhận giọng nói, thử lại nhé.";
+  };
+
+  rec.onend = () => {
+    // Nếu chưa kết thúc, bật lại nghe (đề phòng dừng sớm)
+    if (running && !waitingForFarewell) recognition.start();
+  };
+
+  return rec;
+}
+
+document.getElementById("startBtn").onclick = async ()=>{
+  if(running) return;
+  running = true;
+  current = 0;
+  recognition = initSpeech();
+  document.getElementById("statusText").innerText = "🔊 Đang khởi động...";
+  await speak("Xin chào, tôi là Mỹ Tiên, phụ trách nhân sự. Rất vui được gặp bạn hôm nay!");
+  askNext();
+};
+</script>
+</body>
+</html>
